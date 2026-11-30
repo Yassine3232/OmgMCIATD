@@ -53,7 +53,8 @@ public class Collectible : MonoBehaviour
     private void OnTriggerEnter(Collider autre)
     {
         // Ignorer si déjà ramassée ou si ce n'est pas le joueur.
-        if (collectee || !autre.CompareTag("Player")) return;
+        if (collectee) return;
+        if (!autre.CompareTag("Player") && autre.GetComponentInParent<PlayerController>() == null) return;
 
         collectee = true;
 

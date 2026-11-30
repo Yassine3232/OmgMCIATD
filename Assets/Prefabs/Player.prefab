@@ -564,7 +564,7 @@ Animator:
   m_Controller: {fileID: 9100000, guid: 54750831abb40c442af91849e06709a2, type: 2}
   m_CullingMode: 1
   m_UpdateMode: 0
-  m_ApplyRootMotion: 1
+  m_ApplyRootMotion: 0
   m_LinearVelocityBlending: 0
   m_StabilizeFeet: 0
   m_AnimatePhysics: 0
@@ -633,14 +633,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f536d9486cda06b4aac66534373649c9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerController
-  viesMax: 3
-  viesActuelles: 3
-  delaiInvulnerabilite: 0.5
-  uiPrefab: {fileID: 100100000, guid: 694f4bd78f8aca64b9fb0ad12dcd6f2f, type: 3}
-  uiManager: {fileID: 0}
   vitesse: 5
   seuilVitesseChute: -12
-  tagImmeuble: Building
   orienterSurCamera: 1
   vitesseRotation: 15
   cameraTransform: {fileID: 0}

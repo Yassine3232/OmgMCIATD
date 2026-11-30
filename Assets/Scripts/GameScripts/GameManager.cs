@@ -27,6 +27,7 @@ public class GameManager : MonoBehaviour
 {
     // Singleton : accessible partout avec GameManager.Instance.
     public static GameManager Instance { get; private set; }
+    public static string DerniereSceneJouee { get; private set; }
 
     [Header("Règles du jeu")]
     [SerializeField] private int viesMax = 3;
@@ -42,6 +43,7 @@ public class GameManager : MonoBehaviour
     [SerializeField] private PlayerController joueur;
     [SerializeField] private CameraFollow cameraSuiveuse;
     [SerializeField] private UIManager ui;
+    [SerializeField] private GameObject uiPrefab;
     [SerializeField] private AudioManager son;
 
     // Porte de sortie ouverte automatiquement quand assez de nourriture
@@ -66,6 +68,29 @@ public class GameManager : MonoBehaviour
     private Vector3 positionReapparition;
     private float finInvulnerabilite;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void RegisterSceneHook()
+    {
+        SceneManager.sceneLoaded -= OnSceneLoadedEnsureGameManager;
+        SceneManager.sceneLoaded += OnSceneLoadedEnsureGameManager;
+        EnsureForCurrentScene();
+    }
+
+    private static void OnSceneLoadedEnsureGameManager(Scene scene, LoadSceneMode mode)
+    {
+        EnsureForCurrentScene();
+    }
+
+    private static void EnsureForCurrentScene()
+    {
+        string sceneName = SceneManager.GetActiveScene().name;
+        if (sceneName == "MainMenu" || sceneName == "GameOver") return;
+        if (Instance != null || FindFirstObjectByType<GameManager>() != null) return;
+
+        GameObject go = new GameObject("GameManager");
+        go.AddComponent<GameManager>();
+    }
+
     private void Awake()
     {
         // Singleton : s'il existe déjà un GameManager, on supprime celui-ci.
@@ -83,6 +108,21 @@ public class GameManager : MonoBehaviour
         if (joueur == null) joueur = FindFirstObjectByType<PlayerController>();
         if (cameraSuiveuse == null) cameraSuiveuse = FindFirstObjectByType<CameraFollow>();
         if (ui == null) ui = FindFirstObjectByType<UIManager>();
+        if (ui == null)
+        {
+            GameObject prefab = uiPrefab;
+#if UNITY_EDITOR
+            if (prefab == null)
+            {
+                prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI.prefab");
+            }
+#endif
+            if (prefab != null)
+            {
+                GameObject instance = Instantiate(prefab);
+                ui = instance.GetComponentInChildren<UIManager>();
+            }
+        }
         if (son == null) son = FindFirstObjectByType<AudioManager>();
     }
 
@@ -109,6 +149,9 @@ public class GameManager : MonoBehaviour
 
     private void Update()
     {
+        // Échap : géré par PauseMenu s'il est présent dans la scène.
+        if (FindFirstObjectByType<PauseMenu>() != null) return;
+
         // Échap : pause / reprise (seulement si la partie n'est pas finie).
         if (Input.GetKeyDown(KeyCode.Escape)
             && (Etat == EtatJeu.EnCours || Etat == EtatJeu.Pause))
@@ -226,6 +269,7 @@ public class GameManager : MonoBehaviour
     private void Defaite()
     {
         Etat = EtatJeu.Defaite;
+        DerniereSceneJouee = SceneManager.GetActiveScene().name;
         if (son != null) son.JouerDefaite();
         if (ui != null) ui.AfficherDefaite(Score);
 
