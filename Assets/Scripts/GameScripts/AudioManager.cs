@@ -1,4 +1,6 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
 // =====================================================================
 // AudioManager : musique de fond et effets sonores.
@@ -21,6 +23,9 @@ public class AudioManager : MonoBehaviour
 
     [Header("Effets sonores")]
     [SerializeField] private AudioClip sonSaut;
+    [SerializeField] private AudioClip sonAtterrissage;
+    [SerializeField] private AudioClip sonPas;
+    [SerializeField] private AudioClip sonBouton;
     [SerializeField] private AudioClip sonCollecte;
     [SerializeField] private AudioClip sonDegat;
     [SerializeField] private AudioClip sonCheckpoint;
@@ -42,8 +47,6 @@ public class AudioManager : MonoBehaviour
         }
         Instance = this;
 
-        // Deux AudioSource créés automatiquement :
-        // une pour la musique (en boucle), une pour les effets.
         sourceMusique = gameObject.AddComponent<AudioSource>();
         sourceMusique.loop = true;
         sourceMusique.playOnAwake = false;
@@ -51,6 +54,23 @@ public class AudioManager : MonoBehaviour
 
         sourceEffets = gameObject.AddComponent<AudioSource>();
         sourceEffets.playOnAwake = false;
+
+        AttacherSonsAuxBoutons();
+        SceneManager.sceneLoaded += OnSceneLoaded;
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            Instance = null;
+        }
+    }
+
+    private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        AttacherSonsAuxBoutons();
     }
 
     private void Start()
@@ -62,7 +82,16 @@ public class AudioManager : MonoBehaviour
         }
     }
 
-    // Jouer un son une fois, sans couper les autres sons en cours.
+    private void AttacherSonsAuxBoutons()
+    {
+        Button[] buttons = FindObjectsByType<Button>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        foreach (Button btn in buttons)
+        {
+            btn.onClick.RemoveListener(JouerBouton);
+            btn.onClick.AddListener(JouerBouton);
+        }
+    }
+
     private void Jouer(AudioClip clip)
     {
         if (clip == null) return;
@@ -71,6 +100,9 @@ public class AudioManager : MonoBehaviour
 
     // --- Méthodes publiques, une par événement du jeu ---
     public void JouerSaut() { Jouer(sonSaut); }
+    public void JouerAtterrissage() { Jouer(sonAtterrissage); }
+    public void JouerPas() { Jouer(sonPas); }
+    public void JouerBouton() { Jouer(sonBouton); }
     public void JouerCollecte() { Jouer(sonCollecte); }
     public void JouerDegat() { Jouer(sonDegat); }
     public void JouerCheckpoint() { Jouer(sonCheckpoint); }
@@ -79,7 +111,7 @@ public class AudioManager : MonoBehaviour
 
     public void JouerVictoire()
     {
-        sourceMusique.Stop(); // la musique s'arrête pour laisser place au jingle
+        sourceMusique.Stop();
         Jouer(sonVictoire);
     }
 

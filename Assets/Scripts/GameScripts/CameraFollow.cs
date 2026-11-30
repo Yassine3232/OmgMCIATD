@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 // =====================================================================
 // CameraFollow : caméra à la 3e personne, dirigée à la SOURIS.
@@ -154,10 +155,21 @@ public class CameraFollow : MonoBehaviour
     // Lit les mouvements de la souris et met à jour yaw et pitch.
     private void LireSouris()
     {
-        // Pas de Time.deltaTime ici : la souris donne déjà un déplacement
-        // par image, pas une vitesse.
-        float sourisX = Input.GetAxis("Mouse X") * sensibiliteX;
-        float sourisY = Input.GetAxis("Mouse Y") * sensibiliteY;
+        float sourisX;
+        float sourisY;
+
+        Mouse mouse = Mouse.current;
+        if (mouse != null)
+        {
+            Vector2 delta = mouse.delta.ReadValue() * 0.15f;
+            sourisX = delta.x * sensibiliteX;
+            sourisY = delta.y * sensibiliteY;
+        }
+        else
+        {
+            sourisX = Input.GetAxis("Mouse X") * sensibiliteX;
+            sourisY = Input.GetAxis("Mouse Y") * sensibiliteY;
+        }
 
         yaw += sourisX;
 
@@ -177,7 +189,15 @@ public class CameraFollow : MonoBehaviour
 
     private bool JeuActif()
     {
-        return GameManager.Instance == null || GameManager.Instance.JeuEnCours;
+        return Time.timeScale > 0f
+            && (GameManager.Instance == null || GameManager.Instance.JeuEnCours);
+    }
+
+    private void OnDisable()
+    {
+        if (!verrouillerCurseur) return;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
     }
 
     private void CalculerDecalageDynamique()
