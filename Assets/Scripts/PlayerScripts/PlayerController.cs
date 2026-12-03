@@ -1,335 +1,297 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
-// =====================================================================
-// PlayerController : contrôle du joueur (déplacement, saut, animation).
-// =====================================================================
-// FONCTIONNEMENT (3e personne, caméra à la souris) :
-// - La souris dirige la caméra (voir CameraFollow).
-// - Le joueur REGARDE dans la même direction que la caméra.
-// - Les touches se déplacent par rapport à la caméra :
-//     W / flèche haut   : avancer (là où regarde la caméra)
-//     S / flèche bas    : reculer
-//     A / flèche gauche : se déplacer sur la gauche
-//     D / flèche droite : se déplacer sur la droite
-//     Espace            : sauter
-//
-// QUI L'UTILISE ?
-// - GameManager : appelle Reapparaitre() après une chute ou une capture.
-// - CameraFollow : lit la vitesse du Rigidbody pour anticiper.
-// - Animator : reçoit les paramètres "Speed" (float) et "IsGrounded" (bool).
-//
-// MISE EN PLACE DANS UNITY :
-// - Tag du GameObject : "Player".
-// - Un Collider (Capsule conseillée) + un Rigidbody (ajouté auto).
-// - Le Collider devrait avoir un Physic Material sans friction,
-//   pour que le joueur ne "colle" pas aux murs.
-// - La caméra est trouvée automatiquement (Camera.main : tag MainCamera).
-// =====================================================================
-[RequireComponent(typeof(Rigidbody))]
+// Simple 3rd-person player movement using Unity's CharacterController.
+[RequireComponent(typeof(CharacterController))]
 public class PlayerController : MonoBehaviour
 {
-    [Header("Déplacement")]
-    // Vitesse de marche en unités/seconde.
+    [Header("Movement")]
     [SerializeField] private float vitesse = 5f;
-
-    [Header("Chute et Impact")]
-    // Vitesse verticale négative à partir de laquelle on considère une chute de haut (ex: -12).
-    [SerializeField] private float seuilVitesseChute = -12f;
-
-    // Tag des immeubles/obstacles (ou laissez vide pour détecter tout choc latéral).
-    [SerializeField] private string tagImmeuble = "Building";
-    private static readonly int ParamChuteImmeuble = Animator.StringToHash("FallImpact");
-    private static readonly int ParamHit = Animator.StringToHash("Hit");
-
-    // Mémorise si le joueur a atteint une grande vitesse de chute en l'air.
-    private bool chuteDeHautEnCours = false;
-
-    [Header("Orientation")]
-    // Coché : le joueur regarde toujours dans la direction de la caméra.
-    // Décoché : il se tourne seulement vers la direction où il marche.
-    [SerializeField] private bool orienterSurCamera = true;
-
-    // Rapidité avec laquelle le joueur se tourne vers la direction voulue.
-    [SerializeField] private float vitesseRotation = 15f;
-
-    // Caméra de référence (Camera.main si laissé vide).
-    [SerializeField] private Transform cameraTransform;
-
-    [Header("Saut")]
-    // Hauteur du saut en unités (plus intuitif qu'une "force").
+    [SerializeField] private float vitesseVol = 14f;
     [SerializeField] private float hauteurSaut = 1.5f;
+    [SerializeField] private float gravite = -20f;
+    [SerializeField] private float vitesseRotation = 12f;
 
-    // Gravité supplémentaire à la descente : rend le saut moins "flottant".
-    // 1 = gravité normale, 2 = chute deux fois plus rapide.
-    [SerializeField] private float multiplicateurChute = 2f;
-
-    // "Coyote time" : on peut encore sauter un court instant
-    // après avoir quitté le bord d'une plateforme.
-    [SerializeField] private float tempsCoyote = 0.12f;
-
-    // Tampon de saut : si le joueur appuie un peu AVANT d'atterrir,
-    // le saut est quand même déclenché à l'atterrissage.
-    [SerializeField] private float tempsTamponSaut = 0.12f;
-
-    [Header("Détection du sol")]
-    // Rayon de la sphère placée sous les pieds pour détecter le sol.
-    [SerializeField] private float rayonDetectionSol = 0.25f;
-
-    // Couches considérées comme du sol (par défaut : toutes).
-    [SerializeField] private LayerMask coucheSol = ~0;
-
-    [Header("Animation")]
-    // Animator du modèle du joueur (cherché automatiquement si vide).
+    [Header("References")]
+    [SerializeField] private Transform cameraTransform;
     [SerializeField] private Animator animator;
 
-    // Les noms des paramètres Animator sont convertis en nombres (hash) :
-    // c'est plus rapide que d'utiliser des chaînes à chaque image.
     private static readonly int ParamVitesse = Animator.StringToHash("Vitesse");
     private static readonly int ParamAuSol = Animator.StringToHash("IsGrounded");
     private static readonly int ParamSaut = Animator.StringToHash("Jump");
 
-    private Rigidbody corps;
-    private Collider collisionneur;
+    private CharacterController controller;
+    private float vitesseVerticale;
+    private MovingPlatform plateformeActuelle;
+    private Vector3 dernierePosPlateforme;
+    private bool etaitAuSol;
+    private float timerPas;
+    private bool flyMode;
+    private int flyCodeStep;
 
-    // Direction de déplacement voulue, dans le monde (longueur max = 1).
-    private Vector3 direction;
-
-    // Direction (à plat) vers laquelle le joueur doit regarder.
-    private Vector3 directionRegard;
-
-    // Mémoire des instants importants pour le coyote time et le tampon.
-    private float dernierAppuiSaut = -10f;
-    private float dernierInstantAuSol = -10f;
-
-    // Tableau réutilisé pour la détection du sol (évite de créer des déchets).
-    private readonly Collider[] resultatsSol = new Collider[8];
-
-    // Lecture publique : "le joueur est-il au sol ?"
-    public bool EstAuSol { get; private set; }
+    public bool EstAuSol => controller != null && controller.isGrounded;
 
     private void Awake()
     {
-        corps = GetComponent<Rigidbody>();
-        collisionneur = GetComponentInChildren<Collider>();
+        controller = GetComponent<CharacterController>();
 
-        // Empêche le joueur de basculer (on ne le tourne que sur Y).
-        corps.constraints = RigidbodyConstraints.FreezeRotationX
-                          | RigidbodyConstraints.FreezeRotationZ;
-
-        // Interpolation : mouvement visuel plus fluide (utile pour la caméra).
-        corps.interpolation = RigidbodyInterpolation.Interpolate;
-
-        if (animator == null)
+        // Ensure the capsule sits above the feet pivot (y = 0) if using Unity's default center.
+        if (controller.center == Vector3.zero)
         {
-            animator = GetComponentInChildren<Animator>();
+            controller.height = 2f;
+            controller.radius = 0.4f;
+            controller.center = new Vector3(0f, 1f, 0f);
         }
+
+        // Prevent an existing Rigidbody/BoxCollider on the prefab from fighting CharacterController.
+        if (TryGetComponent<Rigidbody>(out var rb))
+        {
+            rb.isKinematic = true;
+            rb.useGravity = false;
+        }
+        if (TryGetComponent<BoxCollider>(out var box))
+        {
+            box.enabled = false;
+        }
+
+        if (animator == null) animator = GetComponentInChildren<Animator>();
+        if (cameraTransform == null && Camera.main != null) cameraTransform = Camera.main.transform;
+    }
+
+    private void Start()
+    {
+        Debug.Log($"[PlayerController] Started on '{name}' | timeScale={Time.timeScale} | cam={(cameraTransform != null ? cameraTransform.name : "NULL")}");
+    }
+
+    private void Update()
+    {
+        if (GameManager.Instance != null && !GameManager.Instance.JeuEnCours) return;
 
         if (cameraTransform == null && Camera.main != null)
         {
             cameraTransform = Camera.main.transform;
         }
-    }
 
-    // Update() : lecture des touches (une fois par image).
-    private void Update()
-    {
-        // Si la partie est en pause ou terminée, on ignore les touches.
-        if (!JoueurPeutAgir())
+        VerifierCodeTricheFly();
+        LireEntrees(out float h, out float v, out bool jumpPressed);
+
+        Vector3 forward = cameraTransform != null ? cameraTransform.forward : transform.forward;
+        forward.y = 0f;
+        if (forward.sqrMagnitude < 0.001f) forward = transform.forward;
+        forward.Normalize();
+
+        Vector3 right = Vector3.Cross(Vector3.up, forward);
+        Vector3 moveDir = Vector3.ClampMagnitude(forward * v + right * h, 1f);
+
+        if (flyMode)
         {
-            direction = Vector3.zero;
-            directionRegard = Vector3.zero;
+            float verticalFly = 0f;
+            var kb = Keyboard.current;
+            bool up = Input.GetKey(KeyCode.Space) || (kb != null && kb.spaceKey.isPressed);
+            bool down = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.LeftControl)
+                     || (kb != null && (kb.leftShiftKey.isPressed || kb.leftCtrlKey.isPressed));
+            if (up) verticalFly += 1f;
+            if (down) verticalFly -= 1f;
+
+            Vector3 flyVel = (moveDir + Vector3.up * verticalFly) * vitesseVol;
+            plateformeActuelle = null;
+            vitesseVerticale = 0f;
+            controller.Move(flyVel * Time.deltaTime);
+
+            if (moveDir.sqrMagnitude > 0.001f)
+            {
+                Quaternion targetRot = Quaternion.LookRotation(moveDir, Vector3.up);
+                transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, vitesseRotation * Time.deltaTime);
+            }
+            if (animator != null)
+            {
+                animator.SetFloat(ParamVitesse, moveDir.magnitude * vitesse);
+                animator.SetBool(ParamAuSol, false);
+            }
             return;
         }
 
-        float horizontal = Input.GetAxisRaw("Horizontal"); // A/D ou flèches
-        float vertical = Input.GetAxisRaw("Vertical");     // W/S ou flèches
-
-        // Les axes "avant" et "droite" de la caméra, mis à plat (sans Y).
-        Vector3 avantCamera = ObtenirAvantCamera();
-        Vector3 droiteCamera = Vector3.Cross(Vector3.up, avantCamera);
-
-        // Direction du déplacement = touches exprimées dans le repère
-        // de la caméra. ClampMagnitude évite d'aller plus vite en diagonale.
-        direction = Vector3.ClampMagnitude(
-            avantCamera * vertical + droiteCamera * horizontal, 1f);
-
-        // Vers où le joueur doit-il regarder ?
-        if (orienterSurCamera)
+        // Ground check & jump
+        if (controller.isGrounded && vitesseVerticale < 0f)
         {
-            directionRegard = avantCamera;   // toujours comme la caméra
+            vitesseVerticale = -2f;
+        }
+
+        if (controller.isGrounded && jumpPressed)
+        {
+            vitesseVerticale = Mathf.Sqrt(hauteurSaut * -2f * gravite);
+            if (animator != null) animator.SetTrigger(ParamSaut);
+            if (AudioManager.Instance != null) AudioManager.Instance.JouerSaut();
+        }
+
+        vitesseVerticale += gravite * Time.deltaTime;
+
+        Vector3 velocity = moveDir * vitesse + Vector3.up * vitesseVerticale;
+
+        // Follow the moving platform the player was standing on last frame.
+        if (plateformeActuelle != null)
+        {
+            Vector3 deltaPlateforme = plateformeActuelle.transform.position - dernierePosPlateforme;
+            if (deltaPlateforme.sqrMagnitude > 0f)
+            {
+                controller.Move(deltaPlateforme);
+            }
+        }
+
+        plateformeActuelle = null;
+        controller.Move(velocity * Time.deltaTime);
+
+        if (plateformeActuelle != null)
+        {
+            dernierePosPlateforme = plateformeActuelle.transform.position;
+        }
+
+        // Landing & footstep sounds
+        if (!etaitAuSol && controller.isGrounded && vitesseVerticale < -4f)
+        {
+            if (AudioManager.Instance != null) AudioManager.Instance.JouerAtterrissage();
+        }
+        etaitAuSol = controller.isGrounded;
+
+        if (controller.isGrounded && moveDir.sqrMagnitude > 0.1f)
+        {
+            timerPas -= Time.deltaTime;
+            if (timerPas <= 0f)
+            {
+                if (AudioManager.Instance != null) AudioManager.Instance.JouerPas();
+                timerPas = 0.34f;
+            }
         }
         else
         {
-            directionRegard = direction;     // là où il marche
+            timerPas = 0.08f;
         }
 
-        // On mémorise l'instant où la touche Saut (Espace) est pressée.
-        if (Input.GetButtonDown("Jump"))
+        // Rotate toward movement direction
+        if (moveDir.sqrMagnitude > 0.001f)
         {
-            
-            dernierAppuiSaut = Time.time;
+            Quaternion targetRot = Quaternion.LookRotation(moveDir, Vector3.up);
+            transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, vitesseRotation * Time.deltaTime);
+        }
+
+        // Animator
+        if (animator != null)
+        {
+            animator.SetFloat(ParamVitesse, moveDir.magnitude * vitesse);
+            animator.SetBool(ParamAuSol, controller.isGrounded);
         }
     }
 
-    // FixedUpdate() : toute la physique (pas de temps fixe).
-    private void FixedUpdate()
+    private void LireEntrees(out float h, out float v, out bool jumpPressed)
     {
-        VerifierSol();
+        h = Input.GetAxisRaw("Horizontal");
+        v = Input.GetAxisRaw("Vertical");
+        jumpPressed = Input.GetButtonDown("Jump");
 
-        Vector3 vitesseActuelle = corps.linearVelocity;
-
-        // Déplacement horizontal : on remplace X et Z mais on garde Y,
-        // sinon on casserait la gravité et le saut.
-        vitesseActuelle.x = direction.x * vitesse;
-        vitesseActuelle.z = direction.z * vitesse;
-
-        // Le saut est autorisé si :
-        // - le joueur a appuyé récemment (tampon) ET
-        // - il était au sol récemment (coyote time).
-        bool veutSauter = Time.time - dernierAppuiSaut <= tempsTamponSaut;
-        bool peutSauter = Time.time - dernierInstantAuSol <= tempsCoyote;
-
-        if (veutSauter && peutSauter)
+        var kb = Keyboard.current;
+        if (kb != null)
         {
-            vitesseActuelle.y =
-                Mathf.Sqrt(2f * Mathf.Abs(Physics.gravity.y) * hauteurSaut);
+            if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) h = -1f;
+            else if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) h = 1f;
 
-            dernierAppuiSaut = -10f;
-            dernierInstantAuSol = -10f;
+            if (kb.sKey.isPressed || kb.downArrowKey.isPressed) v = -1f;
+            else if (kb.wKey.isPressed || kb.upArrowKey.isPressed) v = 1f;
 
-            if (animator != null)
-            {
-                animator.SetTrigger(ParamSaut);
-            }
-
-            if (AudioManager.Instance != null)
-            {
-                AudioManager.Instance.JouerSaut();
-            }
+            if (kb.spaceKey.wasPressedThisFrame) jumpPressed = true;
         }
-        else if (vitesseActuelle.y < 0f)
+    }
+
+    private void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        if (!flyMode && EstObstacleMortel(hit.collider.transform))
         {
-            // En descente : on ajoute de la gravité pour une chute plus nerveuse.
-            vitesseActuelle.y += Physics.gravity.y
-                * (multiplicateurChute - 1f) * Time.fixedDeltaTime;
+            if (GameManager.Instance != null) GameManager.Instance.JoueurToucheObstacle();
+            return;
         }
 
-        if (!EstAuSol && vitesseActuelle.y < seuilVitesseChute)
+        if (hit.normal.y > 0.5f)
         {
-            chuteDeHautEnCours = true;
-        }
-
-        // Dès qu'il touche le sol après une chute de haut, on lance l'animation d'écrasement
-        if (EstAuSol && chuteDeHautEnCours)
-        {
-            chuteDeHautEnCours = false;
-            if (animator != null)
+            MovingPlatform platform = hit.collider.GetComponentInParent<MovingPlatform>();
+            if (platform != null)
             {
-                animator.SetTrigger(ParamChuteImmeuble);
+                plateformeActuelle = platform;
             }
         }
-
-        corps.linearVelocity = vitesseActuelle;
-
-        TournerVersDirection();
-        EnvoyerParametresAnimator();
     }
 
-    // Direction "avant" de la caméra, mise à plat (sans composante verticale).
-    // Ainsi, regarder vers le bas n'enfonce pas le joueur dans le sol.
-    private Vector3 ObtenirAvantCamera()
+    private void OnTriggerEnter(Collider other)
     {
-        // Sans caméra, on utilise l'orientation actuelle du joueur.
-        Vector3 avant = cameraTransform != null
-            ? cameraTransform.forward
-            : transform.forward;
-
-        avant.y = 0f;
-
-        // Cas rare : caméra pile à la verticale -> direction nulle.
-        if (avant.sqrMagnitude < 0.0001f) avant = transform.forward;
-
-        return avant.normalized;
-    }
-
-    // Détecte si le joueur touche le sol avec une petite sphère sous les pieds.
-    private void VerifierSol()
-    {
-        Bounds limites = collisionneur.bounds;
-        Vector3 centrePieds = new Vector3(
-            limites.center.x, limites.min.y - 0.05f, limites.center.z);
-
-        int nombre = Physics.OverlapSphereNonAlloc(
-            centrePieds, rayonDetectionSol, resultatsSol,
-            coucheSol, QueryTriggerInteraction.Ignore);
-
-        EstAuSol = false;
-        for (int i = 0; i < nombre; i++)
+        if (!flyMode && EstObstacleMortel(other.transform))
         {
-            // On ignore les colliders du joueur lui-même.
-            if (resultatsSol[i].transform.IsChildOf(transform)) continue;
-            EstAuSol = true;
-            break;
-        }
-
-        if (EstAuSol)
-        {
-            dernierInstantAuSol = Time.time;
+            if (GameManager.Instance != null) GameManager.Instance.JoueurToucheObstacle();
         }
     }
 
-    // Tourne progressivement le joueur vers "directionRegard".
-    private void TournerVersDirection()
+    private static bool EstObstacleMortel(Transform cible)
     {
-        if (directionRegard.sqrMagnitude <= 0.001f) return;
-
-        Quaternion cible = Quaternion.LookRotation(directionRegard, Vector3.up);
-        corps.MoveRotation(Quaternion.Slerp(
-            corps.rotation, cible, vitesseRotation * Time.fixedDeltaTime));
+        while (cible != null)
+        {
+            string nom = cible.name;
+            if (nom.IndexOf("Grass", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || nom.IndexOf("SideWalk", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || nom.IndexOf("Plane", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+            cible = cible.parent;
+        }
+        return false;
     }
 
-    // Envoie "Speed" et "IsGrounded" à l'Animator (s'il existe).
-    private void EnvoyerParametresAnimator()
+    private void VerifierCodeTricheFly()
     {
-        if (animator == null) return;
+        var kb = Keyboard.current;
+        if (kb == null) return;
 
-        Vector3 vitesseHorizontale = corps.linearVelocity;
-        vitesseHorizontale.y = 0f;
-
-        animator.SetFloat(ParamVitesse, vitesseHorizontale.magnitude);
-        animator.SetBool(ParamAuSol, EstAuSol);
+        if (kb.fKey.wasPressedThisFrame)
+        {
+            flyCodeStep = 1;
+        }
+        else if (kb.lKey.wasPressedThisFrame)
+        {
+            flyCodeStep = (flyCodeStep == 1) ? 2 : 0;
+        }
+        else if (kb.yKey.wasPressedThisFrame)
+        {
+            if (flyCodeStep == 2)
+            {
+                flyMode = !flyMode;
+                vitesseVerticale = 0f;
+                Debug.Log($"[Cheat] FLY mode {(flyMode ? "ON" : "OFF")}");
+            }
+            flyCodeStep = 0;
+        }
+        else if (kb.anyKey.wasPressedThisFrame)
+        {
+            flyCodeStep = 0;
+        }
     }
 
-    // Appelée par le GameManager : replace le joueur (chute, capture...).
+    private void OnGUI()
+    {
+        if (!flyMode) return;
+        GUIStyle style = new GUIStyle(GUI.skin.box)
+        {
+            fontSize = 16,
+            fontStyle = FontStyle.Bold,
+            alignment = TextAnchor.MiddleCenter
+        };
+        style.normal.textColor = new Color(1f, 0.88f, 0.3f);
+        GUI.Box(new Rect(Screen.width * 0.5f - 230f, 16f, 460f, 34f),
+            "DEV FLY MODE  |  Space: Up  |  Shift/Ctrl: Down  |  Type FLY to exit", style);
+    }
+
     public void Reapparaitre(Vector3 position)
     {
-        corps.position = position;
+        plateformeActuelle = null;
+        if (controller != null) controller.enabled = false;
         transform.position = position;
-        corps.linearVelocity = Vector3.zero;
-        corps.angularVelocity = Vector3.zero;
-    }
-
-    // Vrai si le jeu est en cours (ni pause, ni victoire, ni défaite).
-    private bool JoueurPeutAgir()
-    {
-        return GameManager.Instance == null || GameManager.Instance.JeuEnCours;
-    }
-
-    // Détecte le choc quand le joueur percute un immeuble sur le côté
-    private void OnCollisionEnter(Collision collision)
-    {
-
-        // Vérifie que le choc est latéral (un mur/immeuble) et non sous les pieds (le sol)
-        foreach (ContactPoint contact in collision.contacts)
-        {
-            if (Mathf.Abs(contact.normal.y) < 0.5f)
-            {
-                if (animator != null)
-                {
-                    animator.SetTrigger(ParamHit);
-                }
-                break;
-            }
-        }
+        vitesseVerticale = 0f;
+        if (controller != null) controller.enabled = true;
     }
 }
