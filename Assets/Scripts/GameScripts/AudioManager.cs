@@ -28,8 +28,6 @@ public class AudioManager : MonoBehaviour
     [SerializeField] private AudioClip sonBouton;
     [SerializeField] private AudioClip sonCollecte;
     [SerializeField] private AudioClip sonDegat;
-    [SerializeField] private AudioClip sonCheckpoint;
-    [SerializeField] private AudioClip sonLevier;
     [SerializeField] private AudioClip sonPorte;
     [SerializeField] private AudioClip sonVictoire;
     [SerializeField] private AudioClip sonDefaite;
@@ -105,8 +103,6 @@ public class AudioManager : MonoBehaviour
     public void JouerBouton() { Jouer(sonBouton); }
     public void JouerCollecte() { Jouer(sonCollecte); }
     public void JouerDegat() { Jouer(sonDegat); }
-    public void JouerCheckpoint() { Jouer(sonCheckpoint); }
-    public void JouerLevier() { Jouer(sonLevier); }
     public void JouerPorte() { Jouer(sonPorte); }
 
     public void JouerVictoire()
