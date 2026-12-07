@@ -31,6 +31,7 @@ public class AudioManager : MonoBehaviour
     [SerializeField] private AudioClip sonPorte;
     [SerializeField] private AudioClip sonVictoire;
     [SerializeField] private AudioClip sonDefaite;
+    [SerializeField] private AudioClip sonCheckpoint;
     [SerializeField, Range(0f, 1f)] private float volumeEffets = 0.8f;
 
     private AudioSource sourceMusique;
@@ -104,6 +105,7 @@ public class AudioManager : MonoBehaviour
     public void JouerCollecte() { Jouer(sonCollecte); }
     public void JouerDegat() { Jouer(sonDegat); }
     public void JouerPorte() { Jouer(sonPorte); }
+    public void JouerCheckpoint() { Jouer(sonCheckpoint); }
 
     public void JouerVictoire()
     {

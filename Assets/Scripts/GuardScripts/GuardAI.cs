@@ -76,6 +76,10 @@ public class GuardAI : MonoBehaviour
     // Lissage de la vitesse envoyée à l'Animator (évite les sauts d'animation).
     [SerializeField] private float lissageAnimation = 0.1f;
 
+    [Header("Dégâts")]
+    // Si décoché : le garde frappe (animation) mais ne retire aucune vie.
+    [SerializeField] private bool infligerDegats = false;
+
     private static readonly int ParamVitesse = Animator.StringToHash("Speed");
     private static readonly int ParamAttaque = Animator.StringToHash("Interaction");
 
@@ -541,6 +545,9 @@ public class GuardAI : MonoBehaviour
     private IEnumerator AttendreEtCapturer()
     {
         yield return new WaitForSeconds(delaiAvantCapture);
+
+        // Pas de dégâts : on ne prévient pas le GameManager.
+        if (!infligerDegats) yield break;
 
         if (GameManager.Instance != null)
         {
