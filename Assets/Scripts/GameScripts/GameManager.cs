@@ -110,17 +110,23 @@ public class GameManager : MonoBehaviour
         if (ui == null) ui = FindFirstObjectByType<UIManager>();
         if (ui == null)
         {
-            GameObject prefab = uiPrefab;
-#if UNITY_EDITOR
-            if (prefab == null)
+            string sceneName = SceneManager.GetActiveScene().name;
+            bool sceneMenu = sceneName == "MainMenu" || sceneName == "GameOver";
+
+            if (!sceneMenu)
             {
-                prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI.prefab");
-            }
-#endif
-            if (prefab != null)
-            {
-                GameObject instance = Instantiate(prefab);
-                ui = instance.GetComponentInChildren<UIManager>();
+                GameObject prefab = uiPrefab;
+        #if UNITY_EDITOR
+                if (prefab == null)
+                {
+                    prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI.prefab");
+                }
+        #endif
+                if (prefab != null)
+                {
+                    GameObject instance = Instantiate(prefab);
+                    ui = instance.GetComponentInChildren<UIManager>();
+                }
             }
         }
         if (son == null) son = FindFirstObjectByType<AudioManager>();
